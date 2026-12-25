@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Thumbs-up Christmas card</title>
+<meta name="claude:search" content="An interactive 3D Christmas card that stands open on a wooden table, like a handmade paper shadow box. A cut-out photo of a person in a Santa hat gives a thumbs up among inked presents, a wreath and a Christmas tree. Drag to look around it, turn it over to read the message, or play a few bars of Jingle Bells. Also a holiday greeting card or e-card.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Oleo+Script+Swash+Caps:wght@700&display=swap">
+<style>
+:root{color-scheme:only light;--red:#b4232d;--deep:#8c1722;--paper:#fffaf0;--ink:#3b1216}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#54382a;color:var(--paper);font:400 17px/1.4 Kalam,'Segoe Print',cursive;overflow:hidden}
+main{height:100%;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+h1{position:absolute;inset:0;margin:auto;height:1.2em;text-align:center;font:700 44px/1.1 'Oleo Script Swash Caps',Georgia,serif}
+.ready h1,.sr{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}
+nav{position:absolute;left:0;right:0;bottom:18px;display:flex;flex-wrap:wrap;justify-content:center;gap:10px;padding:0 16px;pointer-events:none}
+button{pointer-events:auto;min-height:46px;padding:6px 20px 3px;border:0;border-radius:23px;background:var(--paper);color:var(--ink);font:700 16px/1.2 Kalam,'Segoe Print',cursive;cursor:pointer;box-shadow:0 3px 0 rgba(40,20,10,.55)}
+button:hover{background:#fff}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(40,20,10,.55)}
+button:focus-visible{outline:3px solid #ffd98a;outline-offset:3px}
+#flat{display:none;position:absolute;inset:0 16px 84px;margin:auto;max-width:480px;max-height:480px;object-fit:contain}
+@media(max-width:420px){nav{gap:8px;padding:0 8px}button{padding-inline:14px;font-size:15px}}
+</style>
+</head>
+<body>
+<main id="stage">
+  <h1>Merry Christmas</h1>
+  <img id="flat" alt="Cut-out photo giving a thumbs up">
+  <nav>
+    <button id="turn" type="button">Turn it over</button>
+    <button id="tune" type="button" aria-pressed="false">Play a tune</button>
+  </nav>
+  <p class="sr" id="say" aria-live="polite"></p>
+</main>
+<script src="photo.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+/* ---------- Words on the card: change these ---------- */
+const GREETING = ['Merry', 'Christmas'];                 // inside cover
+const BACK_TITLE = 'Christmas';
+const MESSAGE = ['At the end of the day,', 'the pawn and the king', 'go into the same box.'];
+const FOR = 'Zach';
+const MADE_BY = 'Nam';                                   // empty leaves a line to sign
+const POSTMARK = '25 DEC 2026';
+
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2;
+const W = 4.6, H = 5.4, DEEP = .72;                      // card size and box depth
+const U = .0031, PHOTO_X = .3, PHOTO_TOP = 1.32;         // photo pixels to card units
+const INK = '#2f2723';
+const SCRIPT = "700 $ 'Oleo Script Swash Caps', Georgia, serif", HAND = "400 $ Kalam, 'Segoe Print', cursive";
+
+const rnd = i => { const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function blank(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+function disc(g, x, y, r, color) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+function silhouette(src, color) {
+  const c = blank(src.width, src.height), g = c.getContext('2d');
+  g.drawImage(src, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+// Card stock: a seamless tile of paper tooth and stray fibres
+const GRAIN = (() => {
+  const n = 256, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), d = g.createImageData(n, n);
+  let a = Float32Array.from({ length: n * n }, () => Math.random());
+  const soften = (src, r) => { const o = new Float32Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let v = 0; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) v += src[((y + j + n) % n) * n + (x + i + n) % n]; o[y * n + x] = v / (2 * r + 1) ** 2; } return o; };
+  const fine = soften(a, 1), wide = soften(soften(a, 3), 2);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x, k = ((y + 2) % n) * n + (x + 2) % n;
+    const v = 243 + (fine[i] - fine[k]) * 34 + (wide[i] - wide[k]) * 60;
+    d.data[i * 4] = Math.min(255, v + 1); d.data[i * 4 + 1] = Math.min(255, v); d.data[i * 4 + 2] = Math.min(255, v - 3); d.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(d, 0, 0);
+  g.lineWidth = 1.3; g.lineCap = 'round';
+  for (let i = 0; i < 34; i++) { const x = 14 + Math.random() * 228, y = 14 + Math.random() * 228, q = Math.random() * TAU; g.strokeStyle = i % 2 ? 'rgba(255,255,255,.55)' : 'rgba(120,95,70,.22)'; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(q) * 6, y + Math.sin(q) * 6, x + Math.cos(q + .6) * 12, y + Math.sin(q + .6) * 12); g.stroke(); }
+  return c;
+})();
+// Presses the grain into a piece and gives its cut edge a lit and a shaded side
+function stock(c, strength = 1, rim = 3) {
+  const g = c.getContext('2d'), w = c.width, h = c.height;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const copy = document.createElement('canvas'); copy.width = w; copy.height = h; copy.getContext('2d').drawImage(c, 0, 0);
+  if (rim) for (const [k, color] of [[1, 'rgba(255,255,255,.75)'], [-1, 'rgba(40,20,20,.3)']]) {
+    const e = silhouette(copy, color), q = e.getContext('2d'); q.globalCompositeOperation = 'destination-out'; q.drawImage(copy, k * rim, k * rim); g.drawImage(e, 0, 0);
+  }
+  g.globalAlpha = strength; g.globalCompositeOperation = 'multiply'; g.fillStyle = g.createPattern(GRAIN, 'repeat'); g.fillRect(0, 0, w, h);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in'; g.drawImage(copy, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  return c;
+}
+
+/* ---------- Drawing (units are card units, origin centre, y down) ---------- */
+function art(w, h, draw, px = 230) {
+  const c = blank(w * px, h * px), g = c.getContext('2d');
+  g.scale(px, px); g.translate(w / 2, h / 2); g.lineJoin = g.lineCap = 'round';
+  draw(g, w, h); return c;
+}
+const sheet = (w, h, draw, px) => stock(art(w, h, draw, px), .75, 2);
+// A stamped image, fussy-cut with a white margin
+function sticker(w, h, draw, margin = .055, px = 230) {
+  const a = art(w, h, draw, px), white = silhouette(a, '#fffdf8'), c = blank(a.width, a.height), g = c.getContext('2d');
+  for (let i = 0; i < 28; i++) g.drawImage(white, Math.cos(i / 28 * TAU) * margin * px, Math.sin(i / 28 * TAU) * margin * px);
+  g.drawImage(a, 0, 0); return stock(c, .6, 2);
+}
+function text(g, t, x, y, size, font, color, align = 'left') { g.save(); g.translate(x, y); g.scale(.01, .01); g.font = font.replace('$', size * 100 + 'px'); g.fillStyle = color; g.textAlign = align; g.fillText(t, 0, 0); g.restore(); }
+function inked(g, w = .022) { g.strokeStyle = INK; g.lineWidth = w; g.stroke(); }
+function bow(g, x, y, s, color, dark, line = .02) {
+  g.save(); g.translate(x, y); g.scale(s, s); g.fillStyle = color;
+  for (const k of [-1, 1]) {
+    g.beginPath(); g.moveTo(0, .02); g.quadraticCurveTo(k * .16, .2, k * .34, .46); g.lineTo(k * .42, .3); g.lineTo(k * .52, .36); g.quadraticCurveTo(k * .3, .08, 0, .02); g.closePath(); g.fill(); if (line) inked(g, line / s);
+    g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(k * .15, -.34, k * .62, -.4, k * .55, -.02); g.bezierCurveTo(k * .52, .2, k * .2, .1, 0, 0); g.closePath(); g.fill(); if (line) inked(g, line / s);
+    g.beginPath(); g.moveTo(k * .1, -.03); g.quadraticCurveTo(k * .28, -.16, k * .42, -.1); g.strokeStyle = dark; g.lineWidth = .045; g.stroke();
+  }
+  g.beginPath(); g.ellipse(0, 0, .09, .11, 0, 0, TAU); g.fill(); if (line) inked(g, line / s);
+  g.restore();
+}
+function gift(g, x, base, w, h, paper, ribbon, dark, style) {
+  const y = base - h;
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.fillStyle = paper; g.fill(); g.clip();
+  if (style === 'stripe') for (let i = 0; i < w / .17; i++) { g.fillStyle = dark; g.fillRect(x + .05 + i * .17, y, .075, h); }
+  if (style === 'dot') for (let i = 0; i < 90; i++) disc(g, x + .07 + (i % 9) * .17 + (Math.floor(i / 9) % 2) * .085, y + .08 + Math.floor(i / 9) * .14, .024, dark);
+  if (style === 'check') { g.strokeStyle = dark; g.lineWidth = .016; for (let i = 0; i < 24; i++) { g.beginPath(); g.moveTo(x + i * .13, y); g.lineTo(x + i * .13, y + h); g.moveTo(x, y + i * .13); g.lineTo(x + w, y + i * .13); g.stroke(); } }
+  g.fillStyle = 'rgba(60,35,25,.14)'; g.fillRect(x + w * .8, y, w * .2, h);
+  g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(x, y, w * .1, h);
+  g.fillStyle = ribbon; g.fillRect(x + w * .43, y, w * .15, h); g.restore();
+  g.strokeStyle = INK; g.lineWidth = .014; g.beginPath(); g.moveTo(x + w * .43, y); g.lineTo(x + w * .43, base); g.moveTo(x + w * .58, y); g.lineTo(x + w * .58, base); g.stroke();
+  g.beginPath(); g.rect(x, y, w, h); inked(g, .024);
+  g.beginPath(); g.rect(x - .035, y, w + .07, Math.min(.2, h * .24)); g.fillStyle = paper; g.fill(); g.fillStyle = 'rgba(60,35,25,.08)'; g.fill(); inked(g, .022);
+  g.fillStyle = ribbon; g.fillRect(x + w * .43, y, w * .15, Math.min(.2, h * .24));
+  bow(g, x + w * .505, y - .03, .5, ribbon, 'rgba(40,15,15,.35)');
+}
+function fir(g, x, base, h) {
+  g.fillStyle = '#76503a'; g.beginPath(); g.rect(x - h * .035, base - h * .09, h * .07, h * .1); g.fill(); inked(g);
+  g.fillStyle = '#4b6630'; g.beginPath(); g.moveTo(x, base - h * .93); g.quadraticCurveTo(x + h * .13, base - h * .45, x + h * .36, base - h * .04); g.quadraticCurveTo(x, base + h * .02, x - h * .36, base - h * .04); g.quadraticCurveTo(x - h * .13, base - h * .45, x, base - h * .93); g.fill();
+  const greens = ['#5f7f3a', '#728f45', '#88a354', '#4e6d33'];
+  for (let r = 0; r < 19; r++) {
+    const k = r / 18, y = base - h * (.07 + k * .84), half = h * .37 * Math.pow(1 - k, .86) + .05, n = Math.max(3, Math.round(half * 20));
+    for (let i = 0; i <= n; i++) {
+      const u = (i / n - .5) * 2, q = rnd(r * 40 + i), sx = x + u * half * .8, L = .17 + (1 - k) * .13 + q * .08;
+      const ex = sx + u * L * .95, ey = y + L * (.55 + .35 * (1 - Math.abs(u)));
+      g.fillStyle = greens[Math.floor(q * 4)]; g.beginPath(); g.moveTo(sx - .05, y - .08); g.quadraticCurveTo(ex + .06, y, ex, ey); g.quadraticCurveTo(sx - .07, y + .12, sx - .05, y - .08); g.fill();
+      if (q > .45) { g.strokeStyle = 'rgba(38,52,24,.75)'; g.lineWidth = .013; g.beginPath(); g.moveTo(sx, y - .02); g.quadraticCurveTo(ex, y + .04, ex, ey); g.stroke(); }
+    }
+  }
+  for (let i = 0; i < 26; i++) {
+    const k = .06 + (i / 26) * .8, half = h * .33 * (1 - k), bx = x + (rnd(i + 500) - .5) * 2 * half, by = base - h * (.06 + k * .85);
+    disc(g, bx, by, .062, '#c5303a'); g.beginPath(); g.arc(bx, by, .062, 0, TAU); inked(g, .013); disc(g, bx - .02, by - .02, .016, '#ffd9d2');
+  }
+  g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? .1 : .23; g.lineTo(x + Math.cos(a) * r, base - h * .97 + Math.sin(a) * r); } g.closePath(); g.fillStyle = '#e9b84c'; g.fill(); inked(g);
+}
+function wreath(g) {
+  for (let ring = 0; ring < 3; ring++) for (let i = 0; i < 22; i++) {
+    const a = i / 22 * TAU + ring * .13, r = .37 + (ring - 1) * .1;
+    g.save(); g.translate(Math.cos(a) * r, Math.sin(a) * r); g.rotate(a + Math.PI / 2 + (ring - 1) * .55 + (rnd(i + ring * 30) - .5) * .4);
+    g.fillStyle = ['#6f8f45', '#8aa85a', '#557a3c', '#a5b967'][(i + ring) % 4]; g.beginPath(); g.moveTo(-.14, 0); g.quadraticCurveTo(0, -.085, .14, 0); g.quadraticCurveTo(0, .085, -.14, 0); g.fill(); inked(g, .013);
+    g.beginPath(); g.moveTo(-.1, 0); g.lineTo(.1, 0); g.lineWidth = .009; g.stroke(); g.restore();
+  }
+  for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + .5; for (const d of [-.07, .06]) { const x = Math.cos(a + d) * (.37 + d * .5), y = Math.sin(a + d) * (.37 + d * .5); disc(g, x, y, .05, '#cf2f3c'); g.beginPath(); g.arc(x, y, .05, 0, TAU); inked(g, .013); disc(g, x - .015, y - .015, .013, '#ffe3dd'); } }
+  bow(g, 0, -.42, .62, '#8fcdbd', '#4b8f81');
+}
+function cane(g, s = 1) {
+  g.save(); g.scale(s, s);
+  const path = () => { g.beginPath(); g.moveTo(-.2, .95); g.lineTo(-.2, -.45); g.arc(.08, -.45, .28, Math.PI, TAU); g.lineTo(.36, -.3); };
+  path(); g.strokeStyle = INK; g.lineWidth = .23; g.stroke(); path(); g.strokeStyle = '#fffaf2'; g.lineWidth = .185; g.stroke();
+  g.lineCap = 'butt'; path(); g.setLineDash([.13, .13]); g.strokeStyle = '#cb2f3b'; g.stroke(); g.restore();
+}
+// A pawn and a king sharing one gift box, in pen and ink
+function chessBox(g, x, base) {
+  g.save(); g.translate(x, base); g.scale(.72, .72); g.lineWidth = .03; g.lineJoin = g.lineCap = 'round'; g.strokeStyle = '#22384f';
+  const piece = (px, top, color, head) => {
+    g.fillStyle = color; g.beginPath(); g.moveTo(px - .1, top); g.quadraticCurveTo(px - .07, top + .3, px - .2, 0); g.lineTo(px + .2, 0); g.quadraticCurveTo(px + .07, top + .3, px + .1, top); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.ellipse(px, top, .16, .04, 0, 0, TAU); g.fill(); g.stroke(); head();
+  };
+  piece(-.3, -.72, '#fffdf6', () => { g.beginPath(); g.arc(-.3, -.86, .125, 0, TAU); g.fill(); g.stroke(); });
+  piece(.26, -.86, '#c4242f', () => {
+    g.beginPath(); g.moveTo(.16, -.9); g.lineTo(.1, -1.12); g.quadraticCurveTo(.26, -1.2, .42, -1.12); g.lineTo(.36, -.9); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(.26, -1.17); g.lineTo(.26, -1.36); g.moveTo(.19, -1.28); g.lineTo(.33, -1.28); g.stroke();
+  });
+  g.fillStyle = '#1b5a4d'; g.beginPath(); g.rect(-.72, -.46, 1.44, .46); g.fill(); g.stroke();
+  g.fillStyle = '#f0c25a'; g.beginPath(); g.rect(-.09, -.46, .18, .46); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(0, -.43); g.bezierCurveTo(-.34, -.62, -.36, -.28, 0, -.4); g.bezierCurveTo(.36, -.28, .34, -.62, 0, -.43); g.fill(); g.stroke();
+  g.restore();
+}
+
+// Bow-print paper with a soft watercolour ground
+function bowPaper(g, w, h) {
+  g.fillStyle = '#f6edcf'; g.fillRect(-w / 2, -h / 2, w, h);
+  for (let i = 0; i < 70; i++) { const x = (rnd(i) - .5) * w, y = (rnd(i + 90) - .5) * h, r = .25 + rnd(i + 180) * .5, q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, i % 2 ? 'rgba(255,253,240,.5)' : 'rgba(226,208,150,.28)'); q.addColorStop(1, 'rgba(240,230,200,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  let n = 0; for (let y = -h / 2 + .2; y < h / 2 + .2; y += .5) { for (let x = -w / 2 + .16 + (n % 2) * .3; x < w / 2 + .2; x += .6) { g.save(); g.translate(x, y); g.rotate((rnd(x * 9 + y * 5) - .5) * .5); bow(g, 0, 0, .27, '#d3434f', '#93202c', 0); g.restore(); } n++; }
+}
+function wood(w, h) {
+  const c = blank(w, h), g = c.getContext('2d'), plank = h / 8;
+  for (let p = 0; p < 8; p++) {
+    const y0 = p * plank; g.save(); g.beginPath(); g.rect(0, y0, w, plank); g.clip();
+    g.fillStyle = ['#7d4c30', '#6f4229', '#855335', '#754629', '#7f4e31'][p % 5]; g.fillRect(0, y0, w, plank);
+    for (let i = 0; i < 230; i++) {
+      const y = y0 + rnd(i + p * 300) * plank, a = 2 + rnd(i * 3 + p) * 7, k = .002 + rnd(i * 7) * .003;
+      g.strokeStyle = i % 3 ? 'rgba(48,22,10,' + (.05 + rnd(i * 11) * .16) + ')' : 'rgba(214,150,98,' + (.04 + rnd(i * 13) * .12) + ')'; g.lineWidth = .6 + rnd(i * 5) * 2.6;
+      const x0 = rnd(i * 17 + p) * w * .8, x1 = x0 + w * (.15 + rnd(i * 19) * .7); g.beginPath(); for (let x = x0; x < x1; x += 26) g.lineTo(x, y + Math.sin(x * k + i) * a); g.stroke();
+    }
+    for (let i = 0; i < 26; i++) { const x = rnd(i * 23 + p) * w, y = y0 + rnd(i * 29 + p) * plank; g.fillStyle = i % 2 ? 'rgba(222,172,122,.35)' : 'rgba(40,18,8,.4)'; g.beginPath(); g.ellipse(x, y, 3 + rnd(i) * 16, 1 + rnd(i + 3) * 4, 0, 0, TAU); g.fill(); }
+    g.restore(); g.fillStyle = 'rgba(28,12,6,.85)'; g.fillRect(0, y0 - 2.5, w, 5); g.fillStyle = 'rgba(232,184,136,.3)'; g.fillRect(0, y0 + 2.5, w, 2);
+  }
+  return c;
+}
+function soften(src, by) { const s = blank(src.width / by, src.height / by), g = s.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, s.width, s.height); return s; }
+function room() {
+  const c = blank(1024, 768), g = c.getContext('2d'), sky = g.createLinearGradient(0, 0, 0, 768);
+  sky.addColorStop(0, '#4a4b40'); sky.addColorStop(.35, '#77725f'); sky.addColorStop(.6, '#8a6a4c'); sky.addColorStop(1, '#5d3c29'); g.fillStyle = sky; g.fillRect(0, 0, 1024, 768);
+  const blob = (x, y, r, color, a) => { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, color + a + ')'); q.addColorStop(.6, color + a * .6 + ')'); q.addColorStop(1, color + '0)'); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2); };
+  blob(150, 120, 260, 'rgba(236,232,214,', .75); blob(890, 90, 300, 'rgba(244,236,214,', .7); blob(520, 60, 240, 'rgba(60,78,52,', .7); blob(700, 210, 200, 'rgba(50,62,44,', .5); blob(330, 240, 180, 'rgba(120,70,40,', .5);
+  for (let i = 0; i < 26; i++) { const x = rnd(i + 40) * 1024, y = rnd(i + 70) * 330, r = 14 + rnd(i + 10) * 34; disc(g, x, y, r, ['rgba(255,214,140,.2)', 'rgba(255,240,210,.15)', 'rgba(226,96,80,.16)', 'rgba(150,190,130,.15)'][i % 4]); }
+  return c;
+}
+function loadPhoto() { return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = window.PHOTO; }); }
+
+async function start() {
+  const [img] = await Promise.all([loadPhoto(), Promise.race([wait(3000), Promise.all([
+    document.fonts.load("700 40px 'Oleo Script Swash Caps'", 'Merry'), document.fonts.load('400 40px Kalam', 'Merry'), document.fonts.load('700 40px Kalam', 'Merry')])]).catch(() => {})]);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const el = renderer.domElement;
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', 'Handmade paper card standing open on a wooden table: Merry Christmas on the left, and on the right a shadow box where a person in a Santa hat gives a thumbs up beside a Christmas tree and presents');
+  stage.prepend(el);
+
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(27, 1, 1, 80);
+  const aniso = renderer.capabilities.getMaxAnisotropy();
+  const texture = c => { const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso; return t; };
+  scene.background = texture(room());
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xe9cdb4, .64));
+  const sun = new THREE.DirectionalLight(0xfff0dc, .52);
+  sun.position.set(-2.6, 9, 10); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -.0002; sun.shadow.normalBias = .01; sun.shadow.radius = 2.5;
+  Object.assign(sun.shadow.camera, { left: -8, right: 6.5, top: 6, bottom: -6.5, near: 1, far: 34 }); scene.add(sun);
+
+  /* ---------- Table, sharp near the card and soft far away ---------- */
+  {
+    const c = wood(2048, 1733), g = c.getContext('2d'), far = blank(2048, 1733), q = far.getContext('2d'); q.imageSmoothingQuality = 'high';
+    q.drawImage(soften(c, 16), 0, 0, 2048, 1733); q.globalCompositeOperation = 'destination-in';
+    let m = q.createLinearGradient(0, 120, 0, 520); m.addColorStop(0, '#000'); m.addColorStop(1, 'rgba(0,0,0,0)'); q.fillStyle = m; q.fillRect(0, 0, 2048, 1733); g.drawImage(far, 0, 0);
+    g.globalCompositeOperation = 'destination-in'; m = g.createLinearGradient(0, 0, 0, 230); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(1, '#000'); g.fillStyle = m; g.fillRect(0, 0, 2048, 1733);
+    const table = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), new THREE.MeshPhongMaterial({ map: texture(c), transparent: true, shininess: 22, specular: 0x2a1c12 }));
+    table.rotation.x = -Math.PI / 2; table.position.set(0, -H / 2 - .005, 8); table.receiveShadow = true; table.renderOrder = -5; scene.add(table);
+  }
+
+  const card = new THREE.Group(), cover = new THREE.Group(); scene.add(card); card.add(cover);
+  let order = 1;
+  function plane(c, w, h, x, y, z, { into = card, flip = false, turn = 0, cast = true } = {}) {
+    const map = texture(c), geo = new THREE.PlaneGeometry(w, h); if (flip) geo.rotateY(Math.PI);
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: .4, side: THREE.DoubleSide }));
+    m.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .4 });
+    m.position.set(x, y, z); m.rotation.z = turn; m.renderOrder = order++; m.castShadow = cast; m.receiveShadow = true; into.add(m); return m;
+  }
+  // A cut piece with a visible paper edge
+  function piece(c, w, h, x, y, z, o = {}) { const s = o.flip ? 1 : -1; plane(silhouette(c, o.edge || '#ddd3c2'), w, h, x, y, z + s * .012, { ...o, cast: false }); return plane(c, w, h, x, y, z, o); }
+
+  /* ---------- The box: scored and folded white card ---------- */
+  const tooth = texture(GRAIN); tooth.wrapS = tooth.wrapT = THREE.RepeatWrapping;
+  const white = new THREE.MeshLambertMaterial({ color: 0xfffdf8, map: tooth, side: THREE.DoubleSide }), taupe = new THREE.MeshLambertMaterial({ color: 0xa8938a, map: tooth, side: THREE.DoubleSide });
+  function quads(list, mat) {
+    const p = [], uv = [];
+    for (const [a, b, c, d] of list) for (const v of [a, b, c, a, c, d]) { p.push(...v); uv.push((v[0] + v[2]) * .8, (v[1] + v[2]) * .8); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; card.add(m); return m;
+  }
+  const ringOf = (l, r, b, t, z) => [[l, b, z], [r, b, z], [r, t, z], [l, t, z]];
+  const join = (A, B) => [0, 1, 2, 3].map(i => [A[i], A[(i + 1) % 4], B[(i + 1) % 4], B[i]]);
+  const x0 = W / 2, y0 = H / 2, outer = ringOf(-x0, x0, -y0, y0, 0), win = [-x0 + .46, x0 - .46, -y0 + .56, y0 - .46];
+  quads(join(outer, ringOf(...win, -.1)), white);                                   // mitred face, sloping in
+  quads(join(ringOf(...win, -.1), ringOf(...win, -DEEP)), white);                   // window walls
+  quads(join(ringOf(-x0, x0, -y0, y0, -DEEP), outer), white);                        // outside walls
+  quads([ringOf(-x0, x0, -y0, y0, -DEEP - .004)], taupe);
+  { // pencil-thin score lines at the mitres
+    const seg = join(outer, ringOf(...win, -.1)).flatMap(q => [q[0], q[3]]).map(v => new THREE.Vector3(v[0], v[1], v[2] + .006));
+    card.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg), new THREE.LineBasicMaterial({ color: 0x9d9186, transparent: true, opacity: .55 })));
+  }
+
+  /* ---------- Inside the window ---------- */
+  const ww = W - .92, wh = H - 1.02, wy = .05;
+  plane(sheet(ww, wh, (g, w, h) => {
+    g.fillStyle = '#5a6338'; g.fillRect(-w / 2, -h / 2, w, h);
+    for (let i = 0; i < 60; i++) { const x = (rnd(i) - .5) * w, y = (rnd(i + 60) - .5) * h, r = .3 + rnd(i + 20) * .7, q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, i % 2 ? 'rgba(130,142,86,.22)' : 'rgba(44,52,26,.25)'); q.addColorStop(1, 'rgba(80,90,50,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+    for (let i = 0; i < 60; i++) disc(g, (rnd(i + 300) - .5) * w, (rnd(i + 400) - .5) * h, .008 + rnd(i) * .012, 'rgba(250,240,205,.6)');
+    g.fillStyle = '#7a553d'; g.fillRect(-w / 2, h / 2 - .75, w, .75); g.fillStyle = '#5e3e2c'; g.fillRect(-w / 2, h / 2 - .77, w, .035);
+  }), ww, wh, 0, wy, -DEEP + .01, { cast: false });
+  piece(sticker(3.5, 4.5, g => fir(g, 0, 2.1, 4.1), .03), 3.5, 4.5, -.5, .1, -.46);
+  piece(art(ww, .8, (g, w) => {
+    const y = x => -.3 + .2 * Math.abs(Math.sin((x / w + .5) * Math.PI * 3)); g.beginPath(); for (let x = -w / 2; x <= w / 2; x += .04) g.lineTo(x, y(x)); g.strokeStyle = '#33402a'; g.lineWidth = .028; g.stroke();
+    for (let i = 0; i < 11; i++) { const x = -w / 2 + .2 + i * (w - .4) / 10; g.fillStyle = ['#e9b84c', '#d3434f', '#8fcdbd', '#fff3d6'][i % 4]; g.beginPath(); g.ellipse(x, y(x) + .12, .06, .09, 0, 0, TAU); g.fill(); inked(g, .014); }
+  }), ww, .8, 0, 1.83, -.24);
+  piece(sticker(1.9, 1.7, g => { gift(g, -.75, .75, .7, .95, '#8fcdbd', '#fff6e4', '#4b8f81', 'dot'); gift(g, 0, .75, .72, .62, '#fbf3e2', '#7f9a4c', '#dcc9a5', 'check'); }), 1.9, 1.7, -.95, -1.45, -.3);
+
+  /* ---------- Cut-outs layered over the frame ---------- */
+  const pc = blank(1200, 1080); pc.getContext('2d').drawImage(img, 0, 0, 1200, 1200); stock(pc, .3, 2);
+  piece(sticker(1.1, 2.6, g => cane(g, 1.05)), 1.1, 2.6, 1.56, -.35, .014, { turn: -.2 });
+  piece(pc, 1200 * U, 1080 * U, PHOTO_X, PHOTO_TOP - 540 * U, .034);
+  const hx = 320, hy = -230, hw = 680, hh = 560;
+  const hat = document.createElement('canvas'); hat.width = hw; hat.height = hh;
+  {
+    const g = hat.getContext('2d'); g.translate(-hx, -hy);
+    const cone = () => { g.beginPath(); g.moveTo(384, 205); g.bezierCurveTo(395, 40, 500, -130, 640, -150); g.bezierCurveTo(790, -165, 880, -60, 905, 70); g.bezierCurveTo(870, 60, 830, 40, 800, 10); g.bezierCurveTo(790, 70, 790, 130, 788, 205); g.closePath(); };
+    g.lineJoin = 'round'; g.strokeStyle = '#fffcf6'; g.lineWidth = 28; cone(); g.stroke();
+    const r = g.createLinearGradient(400, 0, 880, 60); r.addColorStop(0, '#e23d42'); r.addColorStop(1, '#b3202c');
+    g.fillStyle = r; cone(); g.fill();
+    g.save(); cone(); g.clip(); g.strokeStyle = 'rgba(110,12,24,.45)'; g.lineWidth = 9; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(800, 10); g.bezierCurveTo(770, -40, 720, -70, 660, -78); g.stroke();
+    g.beginPath(); g.moveTo(735, 150); g.bezierCurveTo(740, 90, 725, 40, 690, 5); g.stroke();
+    g.strokeStyle = 'rgba(255,190,180,.5)'; g.beginPath(); g.moveTo(425, 150); g.bezierCurveTo(445, 40, 510, -60, 590, -100); g.stroke(); g.restore();
+    const fluff = (pts, r) => { for (const [x, y] of pts) disc(g, x, y + 7, r, '#ddd6cc'); for (const [x, y] of pts) disc(g, x, y, r, '#fffdf8'); };
+    fluff(Array.from({ length: 13 }, (_, i) => [382 + i * 34, 222 - Math.sin(i / 12 * Math.PI) * 24]), 41);
+    fluff([[905, 82], [880, 96], [930, 96], [890, 122], [922, 122], [905, 104]], 34);
+  }
+  stock(hat, .7, 2);
+  piece(hat, hw * U, hh * U, PHOTO_X + (hx + hw / 2 - 600) * U, PHOTO_TOP - (hy + hh / 2) * U, .052);
+  piece(sticker(1.5, 1.6, g => { g.translate(0, .08); g.scale(1.12, 1.12); wreath(g); }), 1.5, 1.6, -1.56, 1.92, .014, { turn: .06 });
+  // presents: a back row and a front row, standing on the table
+  piece(sticker(4.8, 2, g => {
+    gift(g, -2.12, .92, .98, 1.32, '#fff8ea', '#c5303a', '#d3434f', 'stripe'); gift(g, -1.08, .92, .95, 1.0, '#7f9a4c', '#fff3d6', '#5f7a35', 'dot');
+    gift(g, -.1, .92, 1.05, 1.06, '#d3434f', '#8fcdbd', '#b02a37', 'check'); gift(g, .98, .92, 1.2, .76, '#8fcdbd', '#c5303a', '#6fb3a3', 'stripe');
+  }), 4.8, 2, 0, -1.72, .058);
+  piece(sticker(4.8, 1.5, g => {
+    gift(g, -1.62, .68, .92, .58, '#c5303a', '#fff3d6', '#a82633', 'dot'); gift(g, -.52, .68, .78, .7, '#fbf3e2', '#7f9a4c', '#dcc9a5', 'check'); gift(g, .42, .68, 1.12, .5, '#c99a6b', '#fff6e4', '#b98757', 'none');
+  }), 4.8, 1.5, 0, -1.96, .082);
+
+  /* ---------- Cover: inside is printed paper with a scalloped panel ---------- */
+  cover.position.set(-W / 2, 0, .012);
+  plane(sheet(W, H, (g, w, h) => {
+    g.fillStyle = '#a8938a'; g.fillRect(-w / 2, -h / 2, w, h); g.save(); g.beginPath(); g.rect(-w / 2 + .5, -h / 2 + .5, w - 1, h - 1); g.fillStyle = '#fbf3e2'; g.fill(); g.clip(); bowPaper(g, w, h); g.restore();
+    g.save(); g.setLineDash([.1, .07]); g.strokeStyle = '#fbf3e2'; g.lineWidth = .02; g.strokeRect(-w / 2 + .3, -h / 2 + .3, w - .6, h - .6); g.restore();
+  }), W, H, W / 2, 0, .008, { into: cover });
+  plane(sheet(W, H, (g, w, h) => { g.fillStyle = '#a8938a'; g.fillRect(-w / 2, -h / 2, w, h); }), W, H, W / 2, 0, -.008, { into: cover, flip: true });
+  plane(sheet(W - .16, H - .16, bowPaper), W - .16, H - .16, W / 2, 0, -.022, { into: cover, flip: true });
+  piece(sheet(3.5, 4.3, (g, w, h) => {
+    const a = w - .2, b = h - .2, nx = 22, ny = 27; g.fillStyle = '#fffdf9'; g.fillRect(-a / 2, -b / 2, a, b);
+    for (let i = 0; i <= nx; i++) for (const y of [-b / 2, b / 2]) disc(g, -a / 2 + a * i / nx, y, .062, '#fffdf9');
+    for (let i = 0; i <= ny; i++) for (const x of [-a / 2, a / 2]) disc(g, x, -b / 2 + b * i / ny, .062, '#fffdf9');
+    text(g, GREETING[0], 0, -.2, .74, SCRIPT, '#c0303a', 'center'); text(g, GREETING[1], 0, .5, .74, SCRIPT, '#c0303a', 'center');
+    g.save(); g.translate(-.3, -1.2); g.rotate(-.25); cane(g, .27); g.restore(); g.save(); g.translate(.32, -.95); g.scale(.75, .75); gift(g, -.25, 0, .5, .48, '#8fcdbd', '#c5303a', '#4b8f81', 'none'); g.restore();
+    g.strokeStyle = '#7f9a4c'; g.lineWidth = .02; g.beginPath(); g.moveTo(-.8, .86); g.quadraticCurveTo(0, .78, .8, .86); g.stroke(); disc(g, 0, .82, .035, '#c5303a');
+  }), 3.5, 4.3, W / 2, 0, -.06, { into: cover, flip: true });
+
+  /* ---------- Baker's twine ---------- */
+  {
+    const c = blank(64, 64), g = c.getContext('2d'); g.fillStyle = '#fbf3e6'; g.fillRect(0, 0, 64, 64); g.strokeStyle = '#b92f3a'; g.lineWidth = 20; for (const k of [-64, 0, 64]) { g.beginPath(); g.moveTo(k - 10, 74); g.lineTo(k + 74, -10); g.stroke(); }
+    const t = texture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(46, 1);
+    const y = -H / 2 + .045, pts = [[-3.7, y, 1.5], [-3.1, y, 2.3], [-2.3, y, 1.7], [-1.9, y, 1.2], [-1.4, y, 1.7], [-1.9, y, 2.3], [-.9, y, 2.5], [.1, y, 1.9], [.9, y, 2.2]].map(p => new THREE.Vector3(...p));
+    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, .042, 8), new THREE.MeshLambertMaterial({ map: t })); m.castShadow = m.receiveShadow = true; card.add(m);
+  }
+
+  /* ---------- Back of the card ---------- */
+  plane(sheet(W - .14, H - .14, (g, w, h) => {
+    g.fillStyle = '#fffaf0'; g.fillRect(-w / 2, -h / 2, w, h);
+    for (const y of [-h / 2, h / 2 - .12]) for (let i = -1; i < 18; i++) { g.fillStyle = i % 2 ? '#c4242f' : '#1b5a4d'; const x = -w / 2 + i * w / 17; g.beginPath(); g.moveTo(x + .08, y); g.lineTo(x + .25, y); g.lineTo(x + .17, y + .12); g.lineTo(x, y + .12); g.fill(); }
+    text(g, BACK_TITLE, -1.95, -1.62, .5, SCRIPT, '#c4242f');
+    const sx = .82, sy = -2.38, a = 1.14, b = 1.4;
+    g.fillStyle = '#e6d9bf'; g.fillRect(sx + .03, sy + .04, a, b); g.fillStyle = '#ffffff'; g.fillRect(sx, sy, a, b);
+    for (let i = 0; i <= 10; i++) for (const y of [sy, sy + b]) disc(g, sx + a * i / 10, y, .034, '#fffaf0');
+    for (let i = 0; i <= 12; i++) for (const x of [sx, sx + a]) disc(g, x, sy + b * i / 12, .034, '#fffaf0');
+    g.save(); g.beginPath(); g.rect(sx + .1, sy + .1, a - .2, b - .2); g.clip(); g.fillStyle = '#1f6a5b'; g.fillRect(sx, sy, a, b); disc(g, sx + a / 2, sy + .7, .44, '#f6cda8');
+    g.drawImage(img, 130, 340, 225, 150, sx + .24, sy + .22, .5625, .375); g.drawImage(img, 130, 490, 265, 330, sx + .24, sy + .595, .6625, .825); g.restore();
+    g.save(); g.translate(.56, -1.24); g.rotate(-.16); g.strokeStyle = 'rgba(59,18,22,.62)'; g.lineWidth = .02; for (const r of [.42, .355]) { g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); }
+    for (let i = 0; i < 4; i++) { g.beginPath(); for (let x = .46; x <= 1.36; x += .03) g.lineTo(x, -.24 + i * .15 + Math.sin(x * 13) * .03); g.stroke(); }
+    text(g, POSTMARK, 0, .04, .115, "700 $ Kalam, cursive", 'rgba(59,18,22,.75)', 'center'); g.restore();
+    MESSAGE.forEach((t, i) => text(g, t, -1.95, -.5 + i * .43, .39, HAND, '#22384f'));
+    chessBox(g, 0, 1.55);
+    text(g, 'For', -1.95, 2.13, .44, SCRIPT, '#c4242f'); text(g, FOR, -1.12, 2.13, .5, HAND, '#22384f');
+    g.strokeStyle = '#cdbb9a'; g.lineWidth = .014; g.beginPath(); g.moveTo(-1.18, 2.22); g.lineTo(.5, 2.22); g.stroke();
+    if (MADE_BY) text(g, 'Made by ' + MADE_BY, 2.05, 2.42, .17, HAND, '#6b5148', 'right');
+    else { text(g, 'Made by', .82, 2.42, .17, HAND, '#6b5148'); g.beginPath(); g.moveTo(1.44, 2.44); g.lineTo(2.05, 2.44); g.stroke(); }
+  }, 260), W - .14, H - .14, 0, 0, -DEEP - .018, { flip: true });
+
+  /* ---------- Framing, drag, turn ---------- */
+  const probe = new THREE.PerspectiveCamera(27, 1, 1, 80), REST = -.1, EL = .15;
+  let spread = 2.4, views = [];
+  function aim(cam, v, el) { cam.position.set(v.x, v.y + Math.sin(el) * v.d, Math.cos(el) * v.d); cam.lookAt(v.x, v.y, 0); }
+  function fit(points, w, h) {
+    const v = { x: 0, y: 0, d: 18 }, k = Math.tan(probe.fov * Math.PI / 360), low = 92 / h * 2, top = 34 / h * 2; probe.aspect = w / h; probe.updateProjectionMatrix();
+    for (let i = 0; i < 40; i++) {
+      aim(probe, v, EL); probe.updateMatrixWorld(); let l = 9, r = -9, b = 9, t = -9;
+      for (const p of points) { const q = p.clone().project(probe); l = Math.min(l, q.x); r = Math.max(r, q.x); b = Math.min(b, q.y); t = Math.max(t, q.y); }
+      v.x += (l + r) / 2 * v.d * k * probe.aspect * .8; v.y += ((b + t) / 2 - (low - top) / 2) * v.d * k * .8;
+      v.d *= 1 + (Math.max((r - l) / (2 - 40 / w * 2), (t - b) / (2 - low - top)) - 1) * .7;
+    }
+    return v;
+  }
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    const fill = w / h / (4 / 3), bg = scene.background; bg.repeat.set(Math.min(1, fill), Math.min(1, 1 / fill)); bg.offset.set((1 - bg.repeat.x) / 2, 1 - bg.repeat.y);
+    spread = w / h < .9 ? 2.3 : 2.4;
+    const at = (x, z, yaw) => [-H / 2, H / 2].map(y => new THREE.Vector3(x * Math.cos(yaw) + z * Math.sin(yaw), y, -x * Math.sin(yaw) + z * Math.cos(yaw)));
+    const cx = -W / 2 + W * Math.cos(spread), cz = W * Math.sin(spread);
+    views = [fit([...at(W / 2 + .12, .3, REST), ...at(W / 2, -DEEP, REST), ...at(cx, cz, REST)], w, h),
+      fit([...at(W / 2 + .1, -DEEP, Math.PI + .12), ...at(-W / 2 - .1, -DEEP, Math.PI + .12)], w, h)];
+    views[1].d *= 1.04;
+  }
+  const ro = new ResizeObserver(resize); ro.observe(stage); resize();
+
+  let face = 0, dragX = 0, dragY = 0, down = null, hoverX = 0, hoverY = 0, ry = REST, el0 = EL, open = calm ? 1 : 0;
+  const isBack = () => Math.abs(Math.round(face / Math.PI)) % 2 === 1;
+  function label() { $('turn').textContent = isBack() ? 'See the front' : 'Turn it over'; $('say').textContent = isBack() ? ['Back of the card.', BACK_TITLE + '.', ...MESSAGE, 'For ' + FOR + '.', MADE_BY ? 'Made by ' + MADE_BY : ''].join(' ') : ''; }
+  $('turn').onclick = () => { face += Math.PI; label(); };
+  el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, id: e.pointerId }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    hoverX = e.pointerType === 'mouse' ? e.clientX / innerWidth - .5 : 0; hoverY = e.pointerType === 'mouse' ? e.clientY / innerHeight - .5 : 0;
+    if (!down || down.id !== e.pointerId) return;
+    dragX += (e.clientX - down.x) * .008; dragY = Math.max(-.1, Math.min(.6, dragY + (e.clientY - down.y) * .004)); down.x = e.clientX; down.y = e.clientY;
+  });
+  const release = () => { if (!down) return; const n = Math.round(dragX / Math.PI + Math.sign(dragX) * .15); down = null; face += n * Math.PI; dragX = 0; dragY = 0; if (n) label(); };
+  el.addEventListener('pointerup', release); el.addEventListener('pointercancel', release);
+  addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { face += e.key === 'ArrowRight' ? Math.PI : -Math.PI; label(); } });
+
+  let last = performance.now();
+  function frameLoop(now) {
+    const dt = Math.min(1, (now - last) / 1000), t = now / 1000; last = now;
+    const ty = face + dragX + (isBack() ? .12 : REST) + (calm || down ? 0 : Math.sin(t * .6) * .05) + hoverX * .22, te = Math.max(.04, EL + dragY + hoverY * .1);
+    const e = calm ? 1 : 1 - Math.exp(-dt * (down ? 16 : 3.6));
+    ry += (ty - ry) * e; el0 += (te - el0) * e; open += (1 - open) * (calm ? 1 : 1 - Math.exp(-dt * 2));
+    card.rotation.y = ry; cover.rotation.y = -(1.35 + (spread - 1.35) * open);
+    const m = (1 - Math.cos(ry - REST)) / 2, [a, b] = views;
+    if (a) aim(camera, { x: a.x + (b.x - a.x) * m, y: a.y + (b.y - a.y) * m, d: a.d + (b.d - a.d) * m + Math.sin(m * Math.PI) * 2.5 }, el0);
+    renderer.render(scene, camera); requestAnimationFrame(frameLoop);
+  }
+  stage.classList.add('ready');
+  requestAnimationFrame(frameLoop);
+}
+
+/* ---------- Jingle Bells on a small music box ---------- */
+let audio = null, timer = 0;
+const NOTE = { C: 523.25, D: 587.33, E: 659.25, F: 698.46, G: 783.99 };
+const SONG = 'E1 E1 E2 E1 E1 E2 E1 G1 C1.5 D.5 E4 F1 F1 F1.5 F.5 F1 E1 E1 E.5 E.5 G1 G1 F1 D1 C4'.split(' ').map(s => [NOTE[s[0]], +s.slice(1)]);
+function ping(f, at, vol) {
+  for (const [m, v, len] of [[1, 1, 1.5], [2, .35, .8], [4, .12, .35]]) {
+    const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f * m;
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol * v, at + .006); g.gain.exponentialRampToValueAtTime(.0001, at + len);
+    o.connect(g).connect(audio.destination); o.start(at); o.stop(at + len + .05);
+  }
+}
+function stopTune() {
+  clearTimeout(timer); if (audio) audio.close(); audio = null;
+  $('tune').textContent = 'Play a tune'; $('tune').setAttribute('aria-pressed', 'false');
+}
+$('tune').onclick = () => {
+  if (audio) return stopTune();
+  try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume().catch(() => {}); } catch (e) { audio = null; return; }
+  let at = audio.currentTime + .1;
+  for (const [f, b] of SONG) { ping(f, at, .16); if (b >= 1) ping(f / 2, at, .05); at += b * .28; }
+  timer = setTimeout(stopTune, (at - audio.currentTime + .4) * 1000);
+  $('tune').textContent = 'Stop the tune'; $('tune').setAttribute('aria-pressed', 'true');
+};
+
+start().catch(e => { // no WebGL: show the photo and the greeting flat
+  console.error(e); stage.querySelector('canvas')?.remove(); stage.classList.remove('ready');
+  $('flat').src = window.PHOTO || ''; $('flat').style.display = 'block'; stage.querySelector('h1').style.inset = '24px 0 auto';
+  $('turn').hidden = true;
+});
+}
+</script>
+</body>
+</html>
